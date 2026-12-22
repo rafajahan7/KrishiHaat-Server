@@ -8,6 +8,7 @@ import {
   createBatch,
   getMyBatchStats,
   updateMyBatch,
+  updateBatchStatus,
 } from "../controllers/batchController.js";
 
 import { verifyToken } from "../middleware/verifyToken.js";
@@ -52,6 +53,14 @@ router.patch(
   verifyToken,
   authorizeRoles("operator"),
   updateMyBatch
+);
+
+// Operator: Update batch status
+router.patch(
+  "/:id/status",
+  verifyToken,
+  authorizeRoles("operator"),
+  updateBatchStatus
 );
 
 // Public: Get a single batch by ID

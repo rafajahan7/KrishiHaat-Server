@@ -10,9 +10,7 @@ export async function getOpenBatches(req, res) {
 
     const batches = await db
       .collection("batches")
-      .find({
-        status: "open",
-      })
+      .find({ status: "open" })
       .sort({ createdAt: -1 })
       .toArray();
 
@@ -155,7 +153,9 @@ export async function createBatch(req, res) {
       });
     }
 
-    const parsedHarvestDate = new Date(`${harvestDate}T00:00:00.000Z`);
+    const parsedHarvestDate = new Date(
+      `${harvestDate}T00:00:00.000Z`
+    );
 
     if (
       Number.isNaN(parsedHarvestDate.getTime()) ||
@@ -229,66 +229,64 @@ export async function getMyBatchStats(req, res) {
     const db = getDB();
     const operatorEmail = req.user.email;
 
-    // Batch statistics
-    const batchStats = await db.collection("batches").aggregate([
-      {
-        $match: {
-          operatorEmail,
+    const batchStats = await db
+      .collection("batches")
+      .aggregate([
+        {
+          $match: { operatorEmail },
         },
-      },
-      {
-        $group: {
-          _id: null,
-          totalBatches: {
-            $sum: 1,
-          },
-          openBatches: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "open"] }, 1, 0],
+        {
+          $group: {
+            _id: null,
+            totalBatches: { $sum: 1 },
+            openBatches: {
+              $sum: {
+                $cond: [{ $eq: ["$status", "open"] }, 1, 0],
+              },
             },
           },
         },
-      },
-    ]).toArray();
+      ])
+      .toArray();
 
-    // Successfully paid order statistics
-    const orderStats = await db.collection("orders").aggregate([
-      {
-        $match: {
-          operatorEmail,
-          paymentStatus: "paid",
-          status: {
-            $in: ["confirmed", "dispatched", "delivered"],
+    const orderStats = await db
+      .collection("orders")
+      .aggregate([
+        {
+          $match: {
+            operatorEmail,
+            paymentStatus: "paid",
+            status: {
+              $in: ["confirmed", "dispatched", "delivered"],
+            },
           },
         },
-      },
-      {
-        $group: {
-          _id: null,
-          totalKgSold: {
-            $sum: "$quantityKg",
+        {
+          $group: {
+            _id: null,
+            totalKgSold: { $sum: "$quantityKg" },
           },
         },
-      },
-    ]).toArray();
+      ])
+      .toArray();
 
-    // Successful payment revenue
-    const paymentStats = await db.collection("payments").aggregate([
-      {
-        $match: {
-          operatorEmail,
-          status: "VALID",
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          totalRevenue: {
-            $sum: "$amount",
+    const paymentStats = await db
+      .collection("payments")
+      .aggregate([
+        {
+          $match: {
+            operatorEmail,
+            status: "VALID",
           },
         },
-      },
-    ]).toArray();
+        {
+          $group: {
+            _id: null,
+            totalRevenue: { $sum: "$amount" },
+          },
+        },
+      ])
+      .toArray();
 
     const stats = {
       totalBatches: batchStats[0]?.totalBatches || 0,
@@ -369,10 +367,7 @@ export async function updateMyBatch(req, res) {
     }
 
     if (description !== undefined) {
-      if (
-        typeof description !== "string" ||
-        !description.trim()
-      ) {
+      if (typeof description !== "string" || !description.trim()) {
         return res.status(400).json({
           success: false,
           message: "Description cannot be empty.",
@@ -430,10 +425,7 @@ export async function updateMyBatch(req, res) {
         ? Number(deliveryCharge)
         : batch.deliveryCharge;
 
-    if (
-      !Number.isInteger(newTotalKg) ||
-      newTotalKg <= 0
-    ) {
+    if (!Number.isInteger(newTotalKg) || newTotalKg <= 0) {
       return res.status(400).json({
         success: false,
         message: "Total quantity must be a positive whole number.",
@@ -451,10 +443,7 @@ export async function updateMyBatch(req, res) {
       });
     }
 
-    if (
-      !Number.isFinite(newPrice) ||
-      newPrice <= 0
-    ) {
+    if (!Number.isFinite(newPrice) || newPrice <= 0) {
       return res.status(400).json({
         success: false,
         message: "Price per kg must be greater than zero.",
@@ -521,6 +510,146 @@ export async function updateMyBatch(req, res) {
     return res.status(500).json({
       success: false,
       message: "Failed to update harvest batch.",
+    });
+  }
+}
+
+// Update batch status and its associated paid orders
+export async function updateBatchStatus(req, res) {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid batch ID.",
+      });
+    }
+
+    const allowedStatuses = ["dispatched", "delivered", "cancelled"];
+
+    if (!allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid batch status.",
+      });
+    }
+
+    const db = getDB();
+    const batchId = new ObjectId(id);
+
+    const batch = await db.collection("batches").findOne({
+      _id: batchId,
+      operatorEmail: req.user.email,
+    });
+
+    if (!batch) {
+      return res.status(404).json({
+        success: false,
+        message: "Batch not found or you do not own this batch.",
+      });
+    }
+
+    const validTransition =
+      (batch.status === "open" &&
+        ["dispatched", "cancelled"].includes(status)) ||
+      (batch.status === "dispatched" && status === "delivered");
+
+    if (!validTransition) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot change batch status from ${batch.status} to ${status}.`,
+      });
+    }
+
+    // Update only if the batch still has its original status.
+    const result = await db.collection("batches").updateOne(
+      {
+        _id: batchId,
+        operatorEmail: req.user.email,
+        status: batch.status,
+      },
+      {
+        $set: {
+          status,
+          updatedAt: new Date(),
+        },
+      }
+    );
+
+    if (result.modifiedCount === 0) {
+      return res.status(409).json({
+        success: false,
+        message: "Batch status changed. Please refresh and try again.",
+      });
+    }
+
+    const ordersCollection = db.collection("orders");
+
+    // IMPORTANT: Orders store batchId as an ObjectId, not a string.
+    const orderFilter = {
+      batchId,
+      operatorEmail: req.user.email,
+      paymentStatus: "paid",
+    };
+
+    if (status === "dispatched") {
+      await ordersCollection.updateMany(
+        {
+          ...orderFilter,
+          status: "confirmed",
+        },
+        {
+          $set: {
+            status: "dispatched",
+            updatedAt: new Date(),
+          },
+        }
+      );
+    }
+
+    if (status === "delivered") {
+      await ordersCollection.updateMany(
+        {
+          ...orderFilter,
+          status: "dispatched",
+        },
+        {
+          $set: {
+            status: "delivered",
+            updatedAt: new Date(),
+          },
+        }
+      );
+    }
+
+    if (status === "cancelled") {
+      await ordersCollection.updateMany(
+        {
+          ...orderFilter,
+          status: "confirmed",
+        },
+        {
+          $set: {
+            status: "cancelled",
+            paymentStatus: "refund_pending",
+            updatedAt: new Date(),
+          },
+        }
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Batch marked as ${status} successfully.`,
+    });
+  } catch (error) {
+    console.error("Update batch status error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update batch status.",
     });
   }
 }

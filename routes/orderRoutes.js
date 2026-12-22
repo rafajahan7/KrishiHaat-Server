@@ -5,6 +5,7 @@ import {
   createOrder,
   getMyOrders,
   getMyOrderStats,
+  getOperatorBatchOrders,
 } from "../controllers/orderController.js";
 
 import { verifyToken } from "../middleware/verifyToken.js";
@@ -18,6 +19,14 @@ router.get(
   verifyToken,
   authorizeRoles("user"),
   getMyOrderStats
+);
+
+// Operator: Get orders for a specific batch
+router.get(
+  "/operator/batch/:id",
+  verifyToken,
+  authorizeRoles("operator"),
+  getOperatorBatchOrders
 );
 
 // Create a pre-order (buyer only)

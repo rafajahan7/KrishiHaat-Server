@@ -201,11 +201,7 @@ export async function getMyOrderStats(req, res) {
       {
         $group: {
           _id: null,
-
-          totalOrders: {
-            $sum: 1,
-          },
-
+          totalOrders: { $sum: 1 },
           activeOrders: {
             $sum: {
               $cond: [
@@ -215,7 +211,6 @@ export async function getMyOrderStats(req, res) {
               ],
             },
           },
-
           totalKgPurchased: {
             $sum: {
               $cond: [
@@ -225,7 +220,6 @@ export async function getMyOrderStats(req, res) {
               ],
             },
           },
-
           totalSpent: {
             $sum: {
               $cond: [
@@ -265,6 +259,105 @@ export async function getMyOrderStats(req, res) {
     return res.status(500).json({
       success: false,
       message: "Failed to retrieve dashboard statistics.",
+    });
+  }
+}
+
+// Get orders for one batch owned by the logged-in operator
+export async function getOperatorBatchOrders(req, res) {
+  try {
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid batch ID.",
+      });
+    }
+
+    const db = getDB();
+
+    // Verify that this batch belongs to the logged-in operator.
+    const batch = await db.collection("batches").findOne({
+      _id: new ObjectId(id),
+      operatorEmail: req.user.email,
+    });
+
+    if (!batch) {
+      return res.status(404).json({
+        success: false,
+        message: "Batch not found or you do not have permission to view it.",
+      });
+    }
+
+    // Return only orders associated with this operator's batch.
+    const orders = await db
+      .collection("orders")
+      .find({
+        batchId: batch._id,
+        operatorEmail: req.user.email,
+      })
+      .project({
+        buyerName: 1,
+        buyerEmail: 1,
+        buyerPhone: 1,
+        deliveryAddress: 1,
+        deliveryDistrict: 1,
+        quantityKg: 1,
+        pricePerKg: 1,
+        deliveryCharge: 1,
+        totalAmount: 1,
+        status: 1,
+        paymentStatus: 1,
+        createdAt: 1,
+        tranId: 1,
+      })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    const stats = {
+      totalOrders: orders.length,
+      confirmedOrders: orders.filter(
+        (order) =>
+          ["confirmed", "dispatched", "delivered"].includes(order.status) &&
+          order.paymentStatus === "paid"
+      ).length,
+      totalKgSold: orders.reduce(
+        (total, order) =>
+          order.paymentStatus === "paid"
+            ? total + Number(order.quantityKg || 0)
+            : total,
+        0
+      ),
+      totalRevenue: orders.reduce(
+        (total, order) =>
+          order.paymentStatus === "paid"
+            ? total + Number(order.totalAmount || 0)
+            : total,
+        0
+      ),
+    };
+
+    return res.status(200).json({
+      success: true,
+      batch: {
+        _id: batch._id,
+        title: batch.title,
+        cropName: batch.cropName,
+        status: batch.status,
+        totalKg: batch.totalKg,
+        availableKg: batch.availableKg,
+      },
+      stats,
+      count: orders.length,
+      orders,
+    });
+  } catch (error) {
+    console.error("Get operator batch orders error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve batch orders.",
     });
   }
 }
