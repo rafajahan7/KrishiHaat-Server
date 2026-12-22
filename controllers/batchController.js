@@ -1,0 +1,526 @@
+
+import { ObjectId } from "mongodb";
+import { getDB } from "../config/db.js";
+
+// Get all open harvest batches
+// Includes sold-out and past-date batches for marketplace badges.
+export async function getOpenBatches(req, res) {
+  try {
+    const db = getDB();
+
+    const batches = await db
+      .collection("batches")
+      .find({
+        status: "open",
+      })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    return res.status(200).json({
+      success: true,
+      count: batches.length,
+      data: batches,
+    });
+  } catch (error) {
+    console.error("Get open batches error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve harvest batches.",
+    });
+  }
+}
+
+// Get one batch by ID
+export async function getBatchById(req, res) {
+  try {
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid batch ID.",
+      });
+    }
+
+    const db = getDB();
+
+    const batch = await db.collection("batches").findOne({
+      _id: new ObjectId(id),
+    });
+
+    if (!batch) {
+      return res.status(404).json({
+        success: false,
+        message: "Harvest batch not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: batch,
+    });
+  } catch (error) {
+    console.error("Get batch details error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve batch details.",
+    });
+  }
+}
+
+// Get batches belonging to the logged-in operator
+export async function getMyBatches(req, res) {
+  try {
+    const db = getDB();
+
+    const batches = await db
+      .collection("batches")
+      .find({ operatorEmail: req.user.email })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    return res.status(200).json({
+      success: true,
+      count: batches.length,
+      data: batches,
+    });
+  } catch (error) {
+    console.error("Get operator batches error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve your batches.",
+    });
+  }
+}
+
+// Create a new harvest batch
+export async function createBatch(req, res) {
+  try {
+    const {
+      cropId,
+      title,
+      description,
+      image,
+      harvestDate,
+      totalKg,
+      pricePerKg,
+      minOrderKg,
+      deliveryCharge,
+    } = req.body;
+
+    if (
+      !cropId ||
+      !title?.trim() ||
+      !description?.trim() ||
+      !harvestDate ||
+      totalKg === undefined ||
+      pricePerKg === undefined ||
+      minOrderKg === undefined
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide all required batch information.",
+      });
+    }
+
+    if (!ObjectId.isValid(cropId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid crop ID.",
+      });
+    }
+
+    const numericTotalKg = Number(totalKg);
+    const numericPrice = Number(pricePerKg);
+    const numericMinOrder = Number(minOrderKg);
+    const numericDelivery = Number(deliveryCharge ?? 0);
+
+    if (
+      !Number.isInteger(numericTotalKg) ||
+      !Number.isInteger(numericMinOrder) ||
+      numericTotalKg <= 0 ||
+      numericMinOrder <= 0 ||
+      numericMinOrder > numericTotalKg ||
+      !Number.isFinite(numericPrice) ||
+      numericPrice <= 0 ||
+      !Number.isFinite(numericDelivery) ||
+      numericDelivery < 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide valid quantity and pricing information.",
+      });
+    }
+
+    const parsedHarvestDate = new Date(`${harvestDate}T00:00:00.000Z`);
+
+    if (
+      Number.isNaN(parsedHarvestDate.getTime()) ||
+      parsedHarvestDate.toISOString().slice(0, 10) !== harvestDate ||
+      harvestDate < new Date().toISOString().slice(0, 10)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Harvest date must be today or a future date.",
+      });
+    }
+
+    const db = getDB();
+
+    const crop = await db.collection("crops").findOne({
+      _id: new ObjectId(cropId),
+      isActive: true,
+    });
+
+    if (!crop) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select an active crop.",
+      });
+    }
+
+    const batch = {
+      cropId: crop._id,
+      cropName: crop.name,
+      category: crop.category,
+      title: title.trim(),
+      description: description.trim(),
+      image: image?.trim() || crop.image || "",
+      district: req.user.district,
+      harvestDate,
+      totalKg: numericTotalKg,
+      availableKg: numericTotalKg,
+      pricePerKg: numericPrice,
+      minOrderKg: numericMinOrder,
+      deliveryCharge: numericDelivery,
+      status: "open",
+      operatorName: req.user.name,
+      operatorEmail: req.user.email,
+      farmName: req.user.farmName,
+      createdAt: new Date(),
+    };
+
+    const result = await db.collection("batches").insertOne(batch);
+
+    return res.status(201).json({
+      success: true,
+      message: "Harvest batch created successfully.",
+      data: {
+        ...batch,
+        _id: result.insertedId,
+      },
+    });
+  } catch (error) {
+    console.error("Create batch error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to create harvest batch.",
+    });
+  }
+}
+
+// Get statistics for the logged-in operator's dashboard
+export async function getMyBatchStats(req, res) {
+  try {
+    const db = getDB();
+    const operatorEmail = req.user.email;
+
+    // Batch statistics
+    const batchStats = await db.collection("batches").aggregate([
+      {
+        $match: {
+          operatorEmail,
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalBatches: {
+            $sum: 1,
+          },
+          openBatches: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "open"] }, 1, 0],
+            },
+          },
+        },
+      },
+    ]).toArray();
+
+    // Successfully paid order statistics
+    const orderStats = await db.collection("orders").aggregate([
+      {
+        $match: {
+          operatorEmail,
+          paymentStatus: "paid",
+          status: {
+            $in: ["confirmed", "dispatched", "delivered"],
+          },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalKgSold: {
+            $sum: "$quantityKg",
+          },
+        },
+      },
+    ]).toArray();
+
+    // Successful payment revenue
+    const paymentStats = await db.collection("payments").aggregate([
+      {
+        $match: {
+          operatorEmail,
+          status: "VALID",
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalRevenue: {
+            $sum: "$amount",
+          },
+        },
+      },
+    ]).toArray();
+
+    const stats = {
+      totalBatches: batchStats[0]?.totalBatches || 0,
+      openBatches: batchStats[0]?.openBatches || 0,
+      totalKgSold: orderStats[0]?.totalKgSold || 0,
+      totalRevenue: paymentStats[0]?.totalRevenue || 0,
+    };
+
+    return res.status(200).json({
+      success: true,
+      stats,
+    });
+  } catch (error) {
+    console.error("Get operator dashboard stats error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve operator dashboard statistics.",
+    });
+  }
+}
+
+// Update a harvest batch owned by the logged-in operator
+export async function updateMyBatch(req, res) {
+  try {
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid batch ID.",
+      });
+    }
+
+    const db = getDB();
+
+    const batch = await db.collection("batches").findOne({
+      _id: new ObjectId(id),
+      operatorEmail: req.user.email,
+    });
+
+    if (!batch) {
+      return res.status(404).json({
+        success: false,
+        message: "Batch not found or you do not own this batch.",
+      });
+    }
+
+    if (batch.status !== "open") {
+      return res.status(400).json({
+        success: false,
+        message: "Only open batches can be edited.",
+      });
+    }
+
+    const {
+      title,
+      description,
+      image,
+      harvestDate,
+      totalKg,
+      pricePerKg,
+      minOrderKg,
+      deliveryCharge,
+    } = req.body;
+
+    const updates = {};
+
+    if (title !== undefined) {
+      if (typeof title !== "string" || !title.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Batch title cannot be empty.",
+        });
+      }
+
+      updates.title = title.trim();
+    }
+
+    if (description !== undefined) {
+      if (
+        typeof description !== "string" ||
+        !description.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Description cannot be empty.",
+        });
+      }
+
+      updates.description = description.trim();
+    }
+
+    if (image !== undefined) {
+      if (typeof image !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid image URL.",
+        });
+      }
+
+      updates.image = image.trim();
+    }
+
+    if (harvestDate !== undefined) {
+      const parsedDate = new Date(
+        `${harvestDate}T00:00:00.000Z`
+      );
+
+      if (
+        Number.isNaN(parsedDate.getTime()) ||
+        parsedDate.toISOString().slice(0, 10) !== harvestDate ||
+        harvestDate < new Date().toISOString().slice(0, 10)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Harvest date must be today or a future date.",
+        });
+      }
+
+      updates.harvestDate = harvestDate;
+    }
+
+    const newTotalKg =
+      totalKg !== undefined ? Number(totalKg) : batch.totalKg;
+
+    const newMinOrderKg =
+      minOrderKg !== undefined
+        ? Number(minOrderKg)
+        : batch.minOrderKg;
+
+    const newPrice =
+      pricePerKg !== undefined
+        ? Number(pricePerKg)
+        : batch.pricePerKg;
+
+    const newDeliveryCharge =
+      deliveryCharge !== undefined
+        ? Number(deliveryCharge)
+        : batch.deliveryCharge;
+
+    if (
+      !Number.isInteger(newTotalKg) ||
+      newTotalKg <= 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Total quantity must be a positive whole number.",
+      });
+    }
+
+    if (
+      !Number.isInteger(newMinOrderKg) ||
+      newMinOrderKg <= 0 ||
+      newMinOrderKg > newTotalKg
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid minimum order quantity.",
+      });
+    }
+
+    if (
+      !Number.isFinite(newPrice) ||
+      newPrice <= 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Price per kg must be greater than zero.",
+      });
+    }
+
+    if (
+      !Number.isFinite(newDeliveryCharge) ||
+      newDeliveryCharge < 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Delivery charge cannot be negative.",
+      });
+    }
+
+    const soldKg = batch.totalKg - batch.availableKg;
+
+    if (newTotalKg < soldKg) {
+      return res.status(400).json({
+        success: false,
+        message: `Total quantity cannot be less than ${soldKg} kg already sold.`,
+      });
+    }
+
+    updates.totalKg = newTotalKg;
+    updates.availableKg = newTotalKg - soldKg;
+    updates.minOrderKg = newMinOrderKg;
+    updates.pricePerKg = newPrice;
+    updates.deliveryCharge = newDeliveryCharge;
+    updates.updatedAt = new Date();
+
+    const result = await db.collection("batches").updateOne(
+      {
+        _id: new ObjectId(id),
+        operatorEmail: req.user.email,
+        status: "open",
+        availableKg: batch.availableKg,
+      },
+      {
+        $set: updates,
+      }
+    );
+
+    if (result.modifiedCount === 0) {
+      return res.status(409).json({
+        success: false,
+        message: "Batch changed during editing. Please refresh and try again.",
+      });
+    }
+
+    const updatedBatch = await db.collection("batches").findOne({
+      _id: new ObjectId(id),
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Harvest batch updated successfully.",
+      data: updatedBatch,
+    });
+  } catch (error) {
+    console.error("Update operator batch error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update harvest batch.",
+    });
+  }
+}

@@ -4,6 +4,14 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { connectDB } from "./config/db.js";
 
+import cropRoutes from "./routes/cropRoutes.js";
+import testRoutes from "./routes/testRoutes.js";
+import roleTestRoutes from "./routes/roleTestRoutes.js";
+import operatorRoutes from "./routes/operatorRoutes.js";
+import batchRoutes from "./routes/batchRoutes.js";
+import orderRoutes from "./routes/orderRoutes.js";
+import paymentRoutes from "./routes/paymentRoutes.js";
+
 dotenv.config();
 
 const app = express();
@@ -16,6 +24,14 @@ app.use(
 );
 
 app.use(express.json());
+
+app.use("/api/crops", cropRoutes);
+app.use("/api/test", testRoutes);
+app.use("/api/role-test", roleTestRoutes);
+app.use("/api/operators", operatorRoutes);
+app.use("/api/batches", batchRoutes);
+app.use("/api/orders", orderRoutes);
+app.use("/api/payments", paymentRoutes);
 
 const PORT = process.env.PORT || 5000;
 
