@@ -44,3 +44,12 @@ export function getDB() {
 
   return database;
 }
+
+// Get MongoDB client for transaction sessions
+export function getClient() {
+  if (!database) {
+    throw new Error("Database is not connected yet.");
+  }
+
+  return client;
+}
