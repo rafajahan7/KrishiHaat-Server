@@ -133,6 +133,43 @@ export async function getAdminStats(req, res) {
       ])
       .toArray();
 
+    // Monthly revenue chart data
+    const monthlyRevenue = await paymentsCollection
+      .aggregate([
+        {
+          $match: {
+            status: "VALID",
+            validatedAt: { $type: "date" },
+          },
+        },
+        {
+          $group: {
+            _id: {
+              year: { $year: "$validatedAt" },
+              month: { $month: "$validatedAt" },
+            },
+            revenue: { $sum: "$amount" },
+            payments: { $sum: 1 },
+          },
+        },
+        {
+          $sort: {
+            "_id.year": 1,
+            "_id.month": 1,
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            year: "$_id.year",
+            month: "$_id.month",
+            revenue: 1,
+            payments: 1,
+          },
+        },
+      ])
+      .toArray();
+
     const stats = {
       totalUsers: userStats[0]?.totalUsers || 0,
       totalBuyers: userStats[0]?.totalBuyers || 0,
@@ -152,6 +189,8 @@ export async function getAdminStats(req, res) {
 
       totalRevenue: paymentStats[0]?.totalRevenue || 0,
       successfulPayments: paymentStats[0]?.successfulPayments || 0,
+
+      monthlyRevenue,
     };
 
     return res.status(200).json({
@@ -168,6 +207,7 @@ export async function getAdminStats(req, res) {
   }
 }
 
+// Get all batches for Admin
 export const getAllBatches = async (req, res) => {
   try {
     const db = getDB();
@@ -218,7 +258,7 @@ export const getAllBatches = async (req, res) => {
       .sort({ createdAt: -1 })
       .toArray();
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       count: batches.length,
       data: batches,
@@ -226,13 +266,14 @@ export const getAllBatches = async (req, res) => {
   } catch (error) {
     console.error("Get all batches error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to fetch batches.",
     });
   }
 };
 
+// Get all transactions for Admin
 export const getAllTransactions = async (req, res) => {
   try {
     const db = getDB();
@@ -277,15 +318,18 @@ export const getAllTransactions = async (req, res) => {
       .sort({ createdAt: -1 })
       .toArray();
 
-    const summary = await db.collection("payments").aggregate([
-      {
-        $group: {
-          _id: "$status",
-          count: { $sum: 1 },
-          amount: { $sum: "$amount" },
+    const summary = await db
+      .collection("payments")
+      .aggregate([
+        {
+          $group: {
+            _id: "$status",
+            count: { $sum: 1 },
+            amount: { $sum: "$amount" },
+          },
         },
-      },
-    ]).toArray();
+      ])
+      .toArray();
 
     const totals = {
       totalTransactions: 0,
@@ -312,7 +356,7 @@ export const getAllTransactions = async (req, res) => {
       }
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       count: transactions.length,
       totals,
@@ -321,7 +365,7 @@ export const getAllTransactions = async (req, res) => {
   } catch (error) {
     console.error("Get all transactions error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to fetch transactions.",
     });

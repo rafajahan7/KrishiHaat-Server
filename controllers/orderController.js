@@ -264,6 +264,8 @@ export async function getMyOrderStats(req, res) {
 }
 
 // Get orders for one batch owned by the logged-in operator
+
+// Get orders and statistics for one batch owned by the logged-in operator.
 export async function getOperatorBatchOrders(req, res) {
   try {
     const { id } = req.params;
@@ -276,10 +278,11 @@ export async function getOperatorBatchOrders(req, res) {
     }
 
     const db = getDB();
+    const batchId = new ObjectId(id);
 
     // Verify that this batch belongs to the logged-in operator.
     const batch = await db.collection("batches").findOne({
-      _id: new ObjectId(id),
+      _id: batchId,
       operatorEmail: req.user.email,
     });
 
@@ -290,11 +293,11 @@ export async function getOperatorBatchOrders(req, res) {
       });
     }
 
-    // Return only orders associated with this operator's batch.
+    // Retrieve orders associated with this batch.
     const orders = await db
       .collection("orders")
       .find({
-        batchId: batch._id,
+        batchId,
         operatorEmail: req.user.email,
       })
       .project({
@@ -315,31 +318,53 @@ export async function getOperatorBatchOrders(req, res) {
       .sort({ createdAt: -1 })
       .toArray();
 
+    // Retrieve only valid payment records belonging to these orders.
+    const validPayments = await db.collection("payments").aggregate([
+      {
+        $match: {
+          status: "VALID",
+          orderId: {
+            $in: orders.map((order) => order._id),
+          },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalRevenue: {
+            $sum: "$amount",
+          },
+        },
+      },
+    ]).toArray();
+
+    const totalRevenue = validPayments[0]?.totalRevenue || 0;
+
+    // Calculate order statistics using successfully paid orders.
+    const paidOrders = orders.filter(
+      (order) => order.paymentStatus === "paid"
+    );
+
     const stats = {
       totalOrders: orders.length,
-      confirmedOrders: orders.filter(
+
+      confirmedOrders: paidOrders.filter(
         (order) =>
-          ["confirmed", "dispatched", "delivered"].includes(order.status) &&
-          order.paymentStatus === "paid"
+          ["confirmed", "dispatched", "delivered"].includes(order.status)
       ).length,
-      totalKgSold: orders.reduce(
+
+      totalKgSold: paidOrders.reduce(
         (total, order) =>
-          order.paymentStatus === "paid"
-            ? total + Number(order.quantityKg || 0)
-            : total,
+          total + Number(order.quantityKg || 0),
         0
       ),
-      totalRevenue: orders.reduce(
-        (total, order) =>
-          order.paymentStatus === "paid"
-            ? total + Number(order.totalAmount || 0)
-            : total,
-        0
-      ),
+
+      totalRevenue: Number(totalRevenue),
     };
 
     return res.status(200).json({
       success: true,
+
       batch: {
         _id: batch._id,
         title: batch.title,
@@ -348,6 +373,7 @@ export async function getOperatorBatchOrders(req, res) {
         totalKg: batch.totalKg,
         availableKg: batch.availableKg,
       },
+
       stats,
       count: orders.length,
       orders,
@@ -361,3 +387,4 @@ export async function getOperatorBatchOrders(req, res) {
     });
   }
 }
+
