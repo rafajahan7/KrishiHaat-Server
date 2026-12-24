@@ -9,6 +9,7 @@ import {
   getMyBatchStats,
   updateMyBatch,
   updateBatchStatus,
+  deleteMyBatch,
 } from "../controllers/batchController.js";
 
 import { verifyToken } from "../middleware/verifyToken.js";
@@ -45,6 +46,14 @@ router.post(
   verifyToken,
   requireVerifiedOperator,
   createBatch
+);
+
+// Operator: Delete own batch when no protected orders exist
+router.delete(
+  "/:id",
+  verifyToken,
+  authorizeRoles("operator"),
+  deleteMyBatch
 );
 
 // Operator: Edit own open batch

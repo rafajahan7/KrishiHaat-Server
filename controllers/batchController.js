@@ -653,3 +653,80 @@ export async function updateBatchStatus(req, res) {
     });
   }
 }
+
+export const deleteMyBatch = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid batch ID.",
+      });
+    }
+
+    const db = getDB();
+    const batchId = new ObjectId(id);
+
+    // Confirm that this batch belongs to the logged-in operator.
+    const batch = await db.collection("batches").findOne({
+      _id: batchId,
+      operatorEmail: req.user.email,
+    });
+
+    if (!batch) {
+      return res.status(404).json({
+        success: false,
+        message: "Batch not found or you do not have permission to delete it.",
+      });
+    }
+
+    // Protect order history and paid orders from being orphaned.
+    const protectedOrder = await db.collection("orders").findOne({
+      batchId,
+      operatorEmail: req.user.email,
+      $or: [
+        {
+          status: {
+            $in: ["confirmed", "dispatched", "delivered"],
+          },
+        },
+        {
+          paymentStatus: "refund_pending",
+        },
+      ],
+    });
+
+    if (protectedOrder) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "This batch cannot be deleted because it has confirmed, dispatched, delivered, or refund-pending orders. Cancel the batch or resolve its orders instead.",
+      });
+    }
+
+    const result = await db.collection("batches").deleteOne({
+      _id: batchId,
+      operatorEmail: req.user.email,
+    });
+
+    if (result.deletedCount !== 1) {
+      return res.status(409).json({
+        success: false,
+        message: "The batch could not be deleted. Please refresh and try again.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Batch deleted successfully.",
+    });
+  } catch (error) {
+    console.error("Delete batch error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while deleting batch.",
+    });
+  }
+};
