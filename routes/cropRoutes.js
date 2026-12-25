@@ -6,38 +6,27 @@ import {
   getAllCrops,
   createCrop,
   updateCrop,
+  deleteCrop,
 } from "../controllers/cropController.js";
 
 import { verifyToken } from "../middleware/verifyToken.js";
-import { authorizeRoles } from "../middleware/roleMiddleware.js";
+import { verifyAdmin } from "../middleware/roleMiddleware.js";
 
 const router = express.Router();
 
 // Public: Get active crops
 router.get("/", getActiveCrops);
 
-// Admin: Get all crops, including inactive ones
-router.get(
-  "/admin/all",
-  verifyToken,
-  authorizeRoles("admin"),
-  getAllCrops
-);
+// Admin: Get all crops
+router.get("/admin/all", verifyToken, verifyAdmin, getAllCrops);
 
 // Admin: Create a crop
-router.post(
-  "/",
-  verifyToken,
-  authorizeRoles("admin"),
-  createCrop
-);
+router.post("/", verifyToken, verifyAdmin, createCrop);
 
-// Admin: Update crop details or activation status
-router.patch(
-  "/:id",
-  verifyToken,
-  authorizeRoles("admin"),
-  updateCrop
-);
+// Admin: Update a crop
+router.patch("/:id", verifyToken, verifyAdmin, updateCrop);
+
+// Admin: Delete (deactivate) a crop
+router.delete("/:id", verifyToken, verifyAdmin, deleteCrop);
 
 export default router;

@@ -2,21 +2,107 @@
 import { ObjectId } from "mongodb";
 import { getDB } from "../config/db.js";
 
-// Get all open harvest batches
-// Includes sold-out and past-date batches for marketplace badges.
+// Get open harvest batches with server-side search, filters,
+// sorting and pagination.
 export async function getOpenBatches(req, res) {
   try {
     const db = getDB();
 
-    const batches = await db
-      .collection("batches")
-      .find({ status: "open" })
-      .sort({ createdAt: -1 })
-      .toArray();
+    const {
+      search = "",
+      category = "",
+      district = "",
+      sort = "newest",
+    } = req.query;
+
+    // Pagination.
+    const requestedPage = Number(req.query.page) || 1;
+    const requestedLimit = Number(req.query.limit) || 9;
+
+    const page = Math.max(1, Math.floor(requestedPage));
+    const limit = Math.min(
+      100,
+      Math.max(1, Math.floor(requestedLimit))
+    );
+
+    const skip = (page - 1) * limit;
+
+    const escapeRegex = (value) =>
+      value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    const query = {
+      status: "open",
+    };
+
+    // Search by batch title or crop name.
+    if (typeof search === "string" && search.trim()) {
+      const searchRegex = new RegExp(
+        escapeRegex(search.trim()),
+        "i"
+      );
+
+      query.$or = [
+        { title: searchRegex },
+        { cropName: searchRegex },
+      ];
+    }
+
+    // Filter by crop category.
+    if (typeof category === "string" && category.trim()) {
+      query.category = {
+        $regex: `^${escapeRegex(category.trim())}$`,
+        $options: "i",
+      };
+    }
+
+    // Filter by district.
+    if (typeof district === "string" && district.trim()) {
+      query.district = {
+        $regex: `^${escapeRegex(district.trim())}$`,
+        $options: "i",
+      };
+    }
+
+    // Server-side sorting.
+    const sortOptions = {
+      newest: { createdAt: -1 },
+      "price-asc": { pricePerKg: 1 },
+      "price-desc": { pricePerKg: -1 },
+      "harvest-asc": { harvestDate: 1 },
+    };
+
+    const selectedSort =
+      typeof sort === "string" ? sort : "newest";
+
+    const sortQuery =
+      sortOptions[selectedSort] || sortOptions.newest;
+
+    // Fetch current page and total matching records together.
+    const [batches, total] = await Promise.all([
+      db
+        .collection("batches")
+        .find(query)
+        .sort(sortQuery)
+        .skip(skip)
+        .limit(limit)
+        .toArray(),
+
+      db.collection("batches").countDocuments(query),
+    ]);
+
+    const totalPages = Math.ceil(total / limit);
 
     return res.status(200).json({
       success: true,
-      count: batches.length,
+
+      // New pagination response fields.
+      batches,
+      total,
+      page,
+      totalPages,
+
+      // Backward compatibility with existing frontend.
+      count: total,
       data: batches,
     });
   } catch (error) {
@@ -29,7 +115,7 @@ export async function getOpenBatches(req, res) {
   }
 }
 
-// Get one batch by ID
+// Get one batch by ID.
 export async function getBatchById(req, res) {
   try {
     const { id } = req.params;
@@ -68,14 +154,16 @@ export async function getBatchById(req, res) {
   }
 }
 
-// Get batches belonging to the logged-in operator
+// Get batches belonging to the logged-in operator.
 export async function getMyBatches(req, res) {
   try {
     const db = getDB();
 
     const batches = await db
       .collection("batches")
-      .find({ operatorEmail: req.user.email })
+      .find({
+        operatorEmail: req.user.email,
+      })
       .sort({ createdAt: -1 })
       .toArray();
 
@@ -89,12 +177,12 @@ export async function getMyBatches(req, res) {
 
     return res.status(500).json({
       success: false,
-      message: "Failed to retrieve your batches.",
+      message: "Failed to retrieve your harvest batches.",
     });
   }
 }
 
-// Create a new harvest batch
+// Create a new harvest batch.
 export async function createBatch(req, res) {
   try {
     const {
@@ -223,7 +311,7 @@ export async function createBatch(req, res) {
   }
 }
 
-// Get statistics for the logged-in operator's dashboard
+// Get statistics for the logged-in operator's dashboard.
 export async function getMyBatchStats(req, res) {
   try {
     const db = getDB();
@@ -309,7 +397,7 @@ export async function getMyBatchStats(req, res) {
   }
 }
 
-// Update a harvest batch owned by the logged-in operator
+// Update a harvest batch owned by the logged-in operator.
 export async function updateMyBatch(req, res) {
   try {
     const { id } = req.params;
@@ -514,7 +602,7 @@ export async function updateMyBatch(req, res) {
   }
 }
 
-// Update batch status and its associated paid orders
+// Update batch status and its associated paid orders.
 export async function updateBatchStatus(req, res) {
   try {
     const { id } = req.params;
@@ -563,7 +651,6 @@ export async function updateBatchStatus(req, res) {
       });
     }
 
-    // Update only if the batch still has its original status.
     const result = await db.collection("batches").updateOne(
       {
         _id: batchId,
@@ -587,7 +674,6 @@ export async function updateBatchStatus(req, res) {
 
     const ordersCollection = db.collection("orders");
 
-    // IMPORTANT: Orders store batchId as an ObjectId, not a string.
     const orderFilter = {
       batchId,
       operatorEmail: req.user.email,
@@ -654,6 +740,7 @@ export async function updateBatchStatus(req, res) {
   }
 }
 
+// Delete a harvest batch owned by the logged-in operator.
 export const deleteMyBatch = async (req, res) => {
   try {
     const { id } = req.params;
@@ -668,7 +755,6 @@ export const deleteMyBatch = async (req, res) => {
     const db = getDB();
     const batchId = new ObjectId(id);
 
-    // Confirm that this batch belongs to the logged-in operator.
     const batch = await db.collection("batches").findOne({
       _id: batchId,
       operatorEmail: req.user.email,
@@ -730,3 +816,54 @@ export const deleteMyBatch = async (req, res) => {
     });
   }
 };
+
+// Get orders belonging to a batch owned by the logged-in operator.
+export async function getBatchOrders(req, res) {
+  try {
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid batch ID.",
+      });
+    }
+
+    const db = getDB();
+    const batchId = new ObjectId(id);
+
+    const batch = await db.collection("batches").findOne({
+      _id: batchId,
+      operatorEmail: req.user.email,
+    });
+
+    if (!batch) {
+      return res.status(404).json({
+        success: false,
+        message: "Batch not found or you do not have permission to access it.",
+      });
+    }
+
+    const orders = await db
+      .collection("orders")
+      .find({
+        batchId,
+        operatorEmail: req.user.email,
+      })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    return res.status(200).json({
+      success: true,
+      count: orders.length,
+      data: orders,
+    });
+  } catch (error) {
+    console.error("Get batch orders error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve batch orders.",
+    });
+  }
+}

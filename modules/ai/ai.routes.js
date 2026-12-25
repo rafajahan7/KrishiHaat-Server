@@ -1,8 +1,7 @@
-
 import express from "express";
 
 import { verifyToken } from "../../middleware/verifyToken.js";
-import { requireVerifiedOperator } from "../../middleware/roleMiddleware.js";
+import { verifyOperator } from "../../middleware/roleMiddleware.js";
 
 import { generateDescription } from "./ai.controller.js";
 
@@ -12,7 +11,7 @@ const router = express.Router();
 router.post(
   "/generate-description",
   verifyToken,
-  requireVerifiedOperator,
+  verifyOperator,
   generateDescription
 );
 

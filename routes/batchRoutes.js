@@ -1,4 +1,3 @@
-
 import express from "express";
 
 import {
@@ -10,25 +9,22 @@ import {
   updateMyBatch,
   updateBatchStatus,
   deleteMyBatch,
+  getBatchOrders,
 } from "../controllers/batchController.js";
 
 import { verifyToken } from "../middleware/verifyToken.js";
-
-import {
-  authorizeRoles,
-  requireVerifiedOperator,
-} from "../middleware/roleMiddleware.js";
+import { verifyOperator } from "../middleware/roleMiddleware.js";
 
 const router = express.Router();
 
-// Public: Get all available harvest batches
+// Public: Get all open harvest batches
 router.get("/", getOpenBatches);
 
-// Operator: Get batch statistics
+// Operator: Get own batch statistics
 router.get(
   "/my-stats",
   verifyToken,
-  authorizeRoles("operator"),
+  verifyOperator,
   getMyBatchStats
 );
 
@@ -36,7 +32,7 @@ router.get(
 router.get(
   "/my-batches",
   verifyToken,
-  authorizeRoles("operator"),
+  verifyOperator,
   getMyBatches
 );
 
@@ -44,23 +40,23 @@ router.get(
 router.post(
   "/",
   verifyToken,
-  requireVerifiedOperator,
+  verifyOperator,
   createBatch
 );
 
-// Operator: Delete own batch when no protected orders exist
+// Operator: Delete own batch
 router.delete(
   "/:id",
   verifyToken,
-  authorizeRoles("operator"),
+  verifyOperator,
   deleteMyBatch
 );
 
-// Operator: Edit own open batch
+// Operator: Update own batch
 router.patch(
   "/:id",
   verifyToken,
-  authorizeRoles("operator"),
+  verifyOperator,
   updateMyBatch
 );
 
@@ -68,8 +64,16 @@ router.patch(
 router.patch(
   "/:id/status",
   verifyToken,
-  authorizeRoles("operator"),
+  verifyOperator,
   updateBatchStatus
+);
+
+// Operator: Get orders for an owned batch
+router.get(
+  "/:id/orders",
+  verifyToken,
+  verifyOperator,
+  getBatchOrders
 );
 
 // Public: Get a single batch by ID

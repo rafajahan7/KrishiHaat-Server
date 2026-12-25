@@ -2,7 +2,7 @@
 import sslcommerz from "./sslcommerz.js";
 
 export async function validateGatewayPayment(valId, payment) {
-  if (!valId || !payment) {
+  if (!valId || !payment || !payment.tranId) {
     throw new Error("Payment validation information is missing.");
   }
 
@@ -10,33 +10,45 @@ export async function validateGatewayPayment(valId, payment) {
     val_id: valId,
   });
 
-  if (!result || !["VALID", "VALIDATED"].includes(result.status)) {
+  if (
+    !result ||
+    !["VALID", "VALIDATED"].includes(
+      String(result.status).toUpperCase()
+    )
+  ) {
     throw new Error("SSLCommerz transaction is not valid.");
   }
 
-  // Verify the validation ID.
-  if (result.val_id !== valId) {
+  // Verify validation ID.
+  if (String(result.val_id) !== String(valId)) {
     throw new Error("Payment validation ID does not match.");
   }
 
-  // Verify this specific payment attempt.
-  if (result.tran_id !== payment.tranId) {
+  // Verify transaction ID.
+  if (String(result.tran_id) !== String(payment.tranId)) {
     throw new Error("Transaction ID does not match.");
   }
 
-  // Verify the amount against the saved payment attempt.
+  // Verify payment amount.
   const paidAmount = Math.round(Number(result.amount) * 100);
   const expectedAmount = Math.round(Number(payment.amount) * 100);
 
   if (
     !Number.isFinite(paidAmount) ||
     !Number.isFinite(expectedAmount) ||
+    expectedAmount <= 0 ||
     paidAmount !== expectedAmount
   ) {
     throw new Error("Payment amount does not match.");
   }
 
-  if (result.currency !== "BDT") {
+  // Verify currency.
+  const gatewayCurrency = String(result.currency || "").toUpperCase();
+  const expectedCurrency = String(
+    payment.currency || "BDT"
+  ).toUpperCase();
+
+  if (gatewayCurrency !== expectedCurrency) {
     throw new Error("Payment currency does not match.");
   }
 

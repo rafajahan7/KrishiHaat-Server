@@ -56,19 +56,25 @@ async function processSuccessfulPayment(data) {
         throw new Error("Payment or order record is missing.");
       }
 
+      // Prevent duplicate processing.
       if (currentPayment.status === "VALID") {
-        outcome = "already_confirmed";
+        outcome =
+          currentOrder.paymentStatus === "refund_pending"
+            ? "sold_out_refund_pending"
+            : "already_confirmed";
+
         return;
       }
 
+      // Another payment attempt has already paid this order.
       if (currentOrder.paymentStatus === "paid") {
-        // Another payment attempt already paid this order.
         await payments.updateOne(
           { _id: currentPayment._id },
           {
             $set: {
               status: "REVIEW",
-              reviewReason: "Order was already paid through another attempt.",
+              reviewReason:
+                "Order was already paid through another attempt.",
               valId: val_id,
               updatedAt: new Date(),
             },
@@ -85,13 +91,15 @@ async function processSuccessfulPayment(data) {
         return;
       }
 
+      // Handle gateway payments requiring manual review.
       if (verification.requiresReview) {
         await payments.updateOne(
           { _id: currentPayment._id },
           {
             $set: {
               status: "REVIEW",
-              reviewReason: "SSLCommerz risk level requires manual review.",
+              reviewReason:
+                "SSLCommerz risk level requires manual review.",
               valId: val_id,
               riskLevel: verification.result.risk_level,
               updatedAt: new Date(),
@@ -115,7 +123,7 @@ async function processSuccessfulPayment(data) {
         return;
       }
 
-      // Decrease available quantity only after payment validation.
+      // Atomically decrease stock only when sufficient quantity exists.
       const batchUpdate = await batches.updateOne(
         {
           _id: currentOrder.batchId,
@@ -135,14 +143,20 @@ async function processSuccessfulPayment(data) {
         { session }
       );
 
+      // Payment is valid, but the batch is sold out or unavailable.
       if (batchUpdate.modifiedCount !== 1) {
         await payments.updateOne(
           { _id: currentPayment._id },
           {
             $set: {
-              status: "REVIEW",
-              reviewReason: "Insufficient or unavailable batch quantity.",
+              status: "VALID",
               valId: val_id,
+              bankTranId: verification.result.bank_tran_id,
+              riskLevel: verification.result.risk_level,
+              operatorEmail: currentOrder.operatorEmail,
+              validatedAt: new Date(),
+              reviewReason:
+                "Payment validated, but insufficient batch stock. Refund required.",
               updatedAt: new Date(),
             },
           },
@@ -153,17 +167,19 @@ async function processSuccessfulPayment(data) {
           { _id: currentOrder._id },
           {
             $set: {
-              paymentStatus: "review",
+              status: "cancelled",
+              paymentStatus: "refund_pending",
               updatedAt: new Date(),
             },
           },
           { session }
         );
 
-        outcome = "review";
+        outcome = "sold_out_refund_pending";
         return;
       }
 
+      // Stock was successfully reserved. Mark payment as valid.
       await payments.updateOne(
         { _id: currentPayment._id },
         {
@@ -172,6 +188,7 @@ async function processSuccessfulPayment(data) {
             valId: val_id,
             bankTranId: verification.result.bank_tran_id,
             riskLevel: verification.result.risk_level,
+            operatorEmail: currentOrder.operatorEmail,
             validatedAt: new Date(),
             updatedAt: new Date(),
           },
@@ -179,6 +196,7 @@ async function processSuccessfulPayment(data) {
         { session }
       );
 
+      // Confirm the order.
       await orders.updateOne(
         { _id: currentOrder._id },
         {
@@ -234,13 +252,16 @@ export async function paymentIPN(req, res) {
 
       return res.status(200).json({
         success: true,
-        message: "Successful payment notification processed.",
+        message:
+          result.outcome === "sold_out_refund_pending"
+            ? "Payment validated. Order cancelled because stock is unavailable; refund is pending."
+            : "Successful payment notification processed.",
         status: result.outcome,
       });
     }
 
     // Do not change payment records based only on an unverified
-    // unsuccessful notification. Acknowledge receipt instead.
+    // unsuccessful notification.
     const unsuccessfulStatuses = [
       "FAILED",
       "CANCELLED",

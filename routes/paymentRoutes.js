@@ -1,4 +1,3 @@
-
 import express from "express";
 
 import {
@@ -14,29 +13,38 @@ import {
 } from "../controllers/paymentCallbackController.js";
 
 import { verifyToken } from "../middleware/verifyToken.js";
-import { authorizeRoles } from "../middleware/roleMiddleware.js";
+import { verifyUser } from "../middleware/roleMiddleware.js";
 
 const router = express.Router();
 
 // Public SSLCommerz callbacks.
-// These verify successful payments with the gateway server-side.
+// Payment validity must be verified server-side.
 router.post("/success", paymentSuccess);
 router.post("/fail", paymentFail);
 router.post("/cancel", paymentCancel);
 router.post("/ipn", paymentIPN);
 
-// Authenticated buyer routes.
+// Authenticated buyer: Initiate payment
 router.post(
   "/initiate/:orderId",
   verifyToken,
-  authorizeRoles("user"),
+  verifyUser,
   initiatePayment
 );
 
+// Authenticated buyer: Get own payments (required API path)
+router.get(
+  "/my",
+  verifyToken,
+  verifyUser,
+  getMyPayments
+);
+
+// Backward compatibility with existing frontend requests
 router.get(
   "/my-payments",
   verifyToken,
-  authorizeRoles("user"),
+  verifyUser,
   getMyPayments
 );
 

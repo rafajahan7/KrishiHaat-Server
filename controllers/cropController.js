@@ -228,3 +228,49 @@ export const updateCrop = async (req, res) => {
     });
   }
 };
+
+// Admin: Delete (deactivate) a crop
+export const deleteCrop = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid crop ID.",
+      });
+    }
+
+    const db = getDB();
+
+    const result = await db.collection("crops").updateOne(
+      { _id: new ObjectId(id) },
+      {
+        $set: {
+          isActive: false,
+          updatedAt: new Date(),
+        },
+      }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Crop not found.",
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Crop deleted successfully.",
+    });
+  } catch (error) {
+    console.error("Delete crop error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to delete crop.",
+    });
+  }
+};
+

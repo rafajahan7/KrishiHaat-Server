@@ -1,47 +1,46 @@
-
 import express from "express";
 
 import { verifyToken } from "../middleware/verifyToken.js";
-import { authorizeRoles } from "../middleware/roleMiddleware.js";
+import { verifyAdmin } from "../middleware/roleMiddleware.js";
 
 import {
   getAllUsers,
   getPendingOperators,
-  verifyOperator,
+  verifyOperator as verifyOperatorController,
   updateOperatorVerification,
 } from "../controllers/operatorController.js";
 
 const router = express.Router();
 
-// Get all users (Admin only)
+// Admin: Get all users
 router.get(
   "/users",
   verifyToken,
-  authorizeRoles("admin"),
+  verifyAdmin,
   getAllUsers
 );
 
-// Get operators waiting for verification
+// Admin: Get operators waiting for verification
 router.get(
   "/pending",
   verifyToken,
-  authorizeRoles("admin"),
+  verifyAdmin,
   getPendingOperators
 );
 
-// Verify an operator (existing route)
+// Admin: Verify an operator
 router.patch(
   "/verify/:id",
   verifyToken,
-  authorizeRoles("admin"),
-  verifyOperator
+  verifyAdmin,
+  verifyOperatorController
 );
 
-// Verify or revoke operator verification
+// Admin: Verify or revoke operator verification
 router.patch(
   "/verification/:id",
   verifyToken,
-  authorizeRoles("admin"),
+  verifyAdmin,
   updateOperatorVerification
 );
 

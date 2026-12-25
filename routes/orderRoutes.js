@@ -9,7 +9,10 @@ import {
 } from "../controllers/orderController.js";
 
 import { verifyToken } from "../middleware/verifyToken.js";
-import { authorizeRoles } from "../middleware/roleMiddleware.js";
+import {
+  verifyUser,
+  verifyOperator,
+} from "../middleware/roleMiddleware.js";
 
 const router = express.Router();
 
@@ -17,7 +20,7 @@ const router = express.Router();
 router.get(
   "/my-stats",
   verifyToken,
-  authorizeRoles("user"),
+  verifyUser,
   getMyOrderStats
 );
 
@@ -25,7 +28,7 @@ router.get(
 router.get(
   "/operator/batch/:id",
   verifyToken,
-  authorizeRoles("operator"),
+  verifyOperator,
   getOperatorBatchOrders
 );
 
@@ -33,15 +36,23 @@ router.get(
 router.post(
   "/",
   verifyToken,
-  authorizeRoles("user"),
+  verifyUser,
   createOrder
 );
 
-// Get orders belonging to the logged-in buyer
+// Assignment-required: Get logged-in buyer's orders
+router.get(
+  "/my",
+  verifyToken,
+  verifyUser,
+  getMyOrders
+);
+
+// Backward compatibility with existing frontend
 router.get(
   "/my-orders",
   verifyToken,
-  authorizeRoles("user"),
+  verifyUser,
   getMyOrders
 );
 
