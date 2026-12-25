@@ -18,7 +18,6 @@ import operatorStatsRoutes from "./routes/operatorStatsRoutes.js";
 
 dotenv.config();
 
-
 const app = express();
 
 const allowedOrigins = [
@@ -27,14 +26,19 @@ const allowedOrigins = [
   "https://krishi-haat-green.vercel.app",
 ].filter(Boolean);
 
+console.log("Allowed CORS origins:", allowedOrigins);
+
 app.use(
   cors({
     origin: (origin, callback) => {
+      console.log("Incoming request origin:", origin);
+
       if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error("Not allowed by CORS"));
+        return callback(null, true);
       }
+
+      console.error("Blocked CORS origin:", origin);
+      return callback(new Error("Not allowed by CORS"));
     },
     credentials: true,
   })
